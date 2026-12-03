@@ -9,6 +9,7 @@ const OFFER_FIELDS = [
   'rating', 'reviewCount', 'about', 'whyPromote', 'whyPromoteList',
   'whoShouldPromote', 'trafficRules', 'complianceNote', 'trackingFlow',
   'promotionalTips', 'paymentMethods', 'faqs', 'imageAlt', 'bannerImageAlt',
+  'seoTitle', 'metaDescription', 'focusKeyword', 'secondaryKeywords',
 ];
 
 const STATUSES = ['published', 'pending', 'rejected', 'archived'];
@@ -116,11 +117,12 @@ const getOffers = async (req, res) => {
   }
 };
 
-// @desc Get a single offer by id
+// @desc Get a single offer by slug (preferred, SEO URL) or by id (legacy links)
 const getOfferById = async (req, res) => {
   try {
     const { id } = req.params;
-    const offer = mongoose.isValidObjectId(id) ? await Offer.findOne({ _id: id, ...PUBLIC_FILTER }) : null;
+    const query = mongoose.isValidObjectId(id) ? { _id: id } : { slug: String(id).toLowerCase() };
+    const offer = await Offer.findOne({ ...query, ...PUBLIC_FILTER });
     if (!offer) {
       return res.status(404).json({ success: false, message: 'Offer not found' });
     }

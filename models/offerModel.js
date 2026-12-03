@@ -1,4 +1,6 @@
 const mongoose = require("mongoose");
+const { uniqueSlug } = require("../utils/slugify");
+const { baseSlugFor, withSeoDefaults } = require("../utils/offerSeo");
 
 const offerSchema = mongoose.Schema(
   {
@@ -50,6 +52,12 @@ const offerSchema = mongoose.Schema(
         answer: { type: String, required: true },
       },
     ],
+    // SEO. Slug is generated once ("<name>-affiliate-program") and kept stable so URLs never break.
+    slug: { type: String, trim: true, lowercase: true },
+    seoTitle: { type: String, default: "", maxlength: 70 },
+    metaDescription: { type: String, default: "", maxlength: 200 },
+    focusKeyword: { type: String, default: "" },
+    secondaryKeywords: { type: [String], default: [] },
     imageAlt: { type: String, default: "" }, // alt text for the logo (defaults to "<name> logo" for imports)
     bannerImageAlt: { type: String, default: "" },
     // Review state. Existing offers default to "published" so nothing changes for them; offers
@@ -78,5 +86,22 @@ offerSchema.index(
   { "source.network": 1, "source.externalId": 1 },
   { unique: true, partialFilterExpression: { "source.externalId": { $type: "string", $gt: "" } } }
 );
+
+offerSchema.index({ slug: 1 }, { unique: true, partialFilterExpression: { slug: { $type: "string", $gt: "" } } });
+
+// Every offer gets a unique slug and complete SEO defaults on save (admin-entered values are kept).
+offerSchema.pre("validate", async function assignSeo(next) {
+  try {
+    const Offer = this.constructor;
+    if (!this.slug && this.name) {
+      const base = baseSlugFor(this.name);
+      this.slug = await uniqueSlug(base, (candidate) => Offer.exists({ slug: candidate, _id: { $ne: this._id } }));
+    }
+    Object.assign(this, withSeoDefaults(this));
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
 
 module.exports = mongoose.model("Offer", offerSchema);
