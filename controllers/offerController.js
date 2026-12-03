@@ -1,11 +1,22 @@
+const mongoose = require('mongoose');
 const Offer = require('../models/offerModel');
+const logActivity = require('../utils/activityLogger');
+const { parsePagination, buildPaginationMeta } = require('../utils/paginate');
+const { lockableChanges } = require('../utils/affiliateNetworks/mergeOffer');
 
 const OFFER_FIELDS = [
   'name', 'image', 'bannerImage', 'previewUrl', 'category', 'country', 'platform', 'model', 'payout', 'description', 'ctaLabel',
   'rating', 'reviewCount', 'about', 'whyPromote', 'whyPromoteList',
   'whoShouldPromote', 'trafficRules', 'complianceNote', 'trackingFlow',
-  'promotionalTips', 'paymentMethods', 'faqs',
+  'promotionalTips', 'paymentMethods', 'faqs', 'imageAlt', 'bannerImageAlt',
 ];
+
+const STATUSES = ['published', 'pending', 'rejected', 'archived'];
+const MAX_BULK = 100;
+// The public site shows everything except offers waiting for review or taken down. Offers saved
+// before review states existed have no status and stay visible.
+const PUBLIC_FILTER = { status: { $nin: ['pending', 'rejected', 'archived'] } };
+const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // @desc Create a new offer
 const createOffer = async (req, res) => {
@@ -58,11 +69,18 @@ const updateOffer = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Offer not found' });
     }
 
+    const before = offer.source?.network ? offer.toObject() : null;
     OFFER_FIELDS.forEach((field) => {
       if (req.body[field] !== undefined) {
         offer[field] = req.body[field];
       }
     });
+
+    // On an imported offer, remember which fields an admin changed so the next sync keeps them.
+    if (before) {
+      const locked = new Set([...(offer.lockedFields || []), ...lockableChanges(before, offer.toObject())]);
+      offer.lockedFields = [...locked];
+    }
 
     await offer.save();
     return res.status(200).json({ success: true, message: 'Offer updated successfully', data: offer });
@@ -91,7 +109,7 @@ const deleteOffer = async (req, res) => {
 // @desc Get all offers
 const getOffers = async (req, res) => {
   try {
-    const offers = await Offer.find().sort({ createdAt: -1 });
+    const offers = await Offer.find(PUBLIC_FILTER).sort({ createdAt: -1 });
     return res.status(200).json({ success: true, data: offers });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -102,7 +120,7 @@ const getOffers = async (req, res) => {
 const getOfferById = async (req, res) => {
   try {
     const { id } = req.params;
-    const offer = await Offer.findById(id);
+    const offer = mongoose.isValidObjectId(id) ? await Offer.findOne({ _id: id, ...PUBLIC_FILTER }) : null;
     if (!offer) {
       return res.status(404).json({ success: false, message: 'Offer not found' });
     }
@@ -124,4 +142,72 @@ const uploadOfferImage = async (req, res) => {
   }
 };
 
-module.exports = { createOffer, updateOffer, deleteOffer, getOffers, getOfferById, uploadOfferImage };
+// @desc Admin list of all offers in every status, with filters (status, network, q) and pagination
+const getOffersForAdmin = async (req, res) => {
+  try {
+    const { page, limit, skip } = parsePagination(req.query);
+    const { status, network, q, missing } = req.query;
+    const filter = {};
+    if (status !== undefined) {
+      if (!STATUSES.includes(status)) return res.status(400).json({ success: false, message: `status must be one of: ${STATUSES.join(', ')}` });
+      filter.status = status === 'published' ? { $nin: ['pending', 'rejected', 'archived'] } : status;
+    }
+    if (network === 'manual') filter['source.network'] = { $in: ['', null] };
+    else if (typeof network === 'string' && /^[a-z0-9_-]{1,32}$/.test(network)) filter['source.network'] = network;
+    if (missing === 'true') filter['source.missingSince'] = { $exists: true, $ne: null };
+    if (typeof q === 'string' && q.trim()) filter.name = new RegExp(escapeRegex(q.trim().slice(0, 80)), 'i');
+
+    const [offers, total, counts] = await Promise.all([
+      Offer.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+      Offer.countDocuments(filter),
+      Offer.aggregate([{ $group: { _id: { $ifNull: ['$status', 'published'] }, count: { $sum: 1 } } }]),
+    ]);
+    const statusCounts = Object.fromEntries(counts.map(({ _id, count }) => [_id, count]));
+    return res.status(200).json({ success: true, data: { offers, pagination: buildPaginationMeta(page, limit, total), statusCounts } });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc Admin fetch of one offer in any status (needed to edit pending offers)
+const getOfferForAdmin = async (req, res) => {
+  try {
+    const offer = mongoose.isValidObjectId(req.params.id) ? await Offer.findById(req.params.id) : null;
+    if (!offer) return res.status(404).json({ success: false, message: 'Offer not found' });
+    return res.status(200).json({ success: true, data: offer });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc Change the review status of one offer (approve, reject, archive, restore)
+const setOfferStatus = async (req, res) => {
+  try {
+    const { status } = req.body;
+    if (!STATUSES.includes(status)) return res.status(400).json({ success: false, message: `status must be one of: ${STATUSES.join(', ')}` });
+    const offer = mongoose.isValidObjectId(req.params.id) ? await Offer.findByIdAndUpdate(req.params.id, { $set: { status } }, { new: true }) : null;
+    if (!offer) return res.status(404).json({ success: false, message: 'Offer not found' });
+    logActivity({ req, action: 'offer.status_changed', targetType: 'Offer', targetId: offer._id, targetLabel: offer.name, metadata: { status } });
+    return res.status(200).json({ success: true, message: `Offer marked ${status}`, data: offer });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+// @desc Change the status of several offers at once (review queue bulk approve/reject)
+const setOfferStatusBulk = async (req, res) => {
+  try {
+    const { ids, status } = req.body;
+    if (!STATUSES.includes(status)) return res.status(400).json({ success: false, message: `status must be one of: ${STATUSES.join(', ')}` });
+    if (!Array.isArray(ids) || !ids.length || ids.length > MAX_BULK || !ids.every((id) => mongoose.isValidObjectId(id))) {
+      return res.status(400).json({ success: false, message: `ids must be a list of 1 to ${MAX_BULK} valid offer ids` });
+    }
+    const result = await Offer.updateMany({ _id: { $in: ids } }, { $set: { status } });
+    logActivity({ req, action: 'offer.status_changed_bulk', targetType: 'Offer', metadata: { status, count: result.modifiedCount } });
+    return res.status(200).json({ success: true, message: `${result.modifiedCount} offers marked ${status}`, data: { modified: result.modifiedCount } });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+module.exports = { createOffer, updateOffer, deleteOffer, getOffers, getOfferById, uploadOfferImage, getOffersForAdmin, getOfferForAdmin, setOfferStatus, setOfferStatusBulk };

@@ -50,8 +50,33 @@ const offerSchema = mongoose.Schema(
         answer: { type: String, required: true },
       },
     ],
+    imageAlt: { type: String, default: "" }, // alt text for the logo (defaults to "<name> logo" for imports)
+    bannerImageAlt: { type: String, default: "" },
+    // Review state. Existing offers default to "published" so nothing changes for them; offers
+    // imported from an affiliate network start as "pending" and only show once approved.
+    status: {
+      type: String,
+      enum: ["published", "pending", "rejected", "archived"],
+      default: "published",
+      index: true,
+    },
+    // Set only for offers imported from an affiliate network.
+    source: {
+      network: { type: String, default: "" },
+      externalId: { type: String, default: "" },
+      syncedAt: { type: Date },
+      missingSince: { type: Date }, // set when a sync no longer finds the offer on the network
+    },
+    // Fields an admin edited by hand on an imported offer. Syncs never overwrite these.
+    lockedFields: { type: [String], default: [] },
   },
   { timestamps: true }
+);
+
+// One imported document per network offer (manual offers have no externalId and are excluded).
+offerSchema.index(
+  { "source.network": 1, "source.externalId": 1 },
+  { unique: true, partialFilterExpression: { "source.externalId": { $type: "string", $gt: "" } } }
 );
 
 module.exports = mongoose.model("Offer", offerSchema);

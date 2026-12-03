@@ -2,6 +2,7 @@ const AffiliateNetworkCredential = require('../models/affiliateNetworkCredential
 const { NETWORKS, findNetwork, NetworkError } = require('../utils/affiliateNetworks');
 const { encryptJson, decryptJson } = require('../utils/credentialCipher');
 const logActivity = require('../utils/activityLogger');
+const { runNetworkSync } = require('../utils/affiliateNetworks/runner');
 
 const MAX_CREDENTIAL_LENGTH = 512;
 const MAX_LIMIT = 100;
@@ -27,9 +28,17 @@ const loadCredentials = async (network) => {
 // @desc List supported networks and whether each is connected (never returns credential values)
 const listNetworks = async (req, res) => {
   try {
-    const records = await AffiliateNetworkCredential.find({}, 'network updatedAt');
-    const connected = new Map(records.map((r) => [r.network, r.updatedAt]));
-    const data = NETWORKS.map(({ id, label, fields }) => ({ id, label, fields, configured: connected.has(id), updatedAt: connected.get(id) || null }));
+    const records = await AffiliateNetworkCredential.find({}, 'network updatedAt syncing lastSyncAt lastSyncTrigger lastSyncSummary lastSyncError');
+    const connected = new Map(records.map((r) => [r.network, r]));
+    const data = NETWORKS.map(({ id, label, fields }) => {
+      const record = connected.get(id);
+      return {
+        id, label, fields,
+        configured: Boolean(record),
+        updatedAt: record?.updatedAt || null,
+        sync: record ? { running: Boolean(record.syncing), lastAt: record.lastSyncAt || null, trigger: record.lastSyncTrigger, summary: record.lastSyncSummary, error: record.lastSyncError } : null,
+      };
+    });
     return res.status(200).json({ success: true, message: 'Networks fetched', data });
   } catch (error) {
     return handleError(res, error);
@@ -93,4 +102,21 @@ const getNetworkOffers = async (req, res) => {
   }
 };
 
-module.exports = { listNetworks, saveCredentials, deleteCredentials, getNetworkOffers };
+// @desc Start a sync for one network. Returns immediately (202); the admin screen polls the
+// network list for progress. Offers are imported as "pending" until an admin approves them.
+const syncNow = async (req, res) => {
+  try {
+    const network = findNetwork(req.params.network);
+    const exists = await AffiliateNetworkCredential.findOne({ network: network.id }, 'syncing');
+    if (!exists) throw new NetworkError(`${network.label} is not connected yet`, 400);
+    if (exists.syncing) throw new NetworkError(`${network.label} is already syncing`, 409);
+
+    runNetworkSync(network.id, 'manual').catch((error) => console.error(`${network.label} sync failed to start:`, error.message));
+    logActivity({ req, action: 'affiliateNetwork.sync', targetType: 'AffiliateNetwork', targetLabel: network.label });
+    return res.status(202).json({ success: true, message: `${network.label} sync started`, data: null });
+  } catch (error) {
+    return handleError(res, error);
+  }
+};
+
+module.exports = { listNetworks, saveCredentials, deleteCredentials, getNetworkOffers, syncNow };
