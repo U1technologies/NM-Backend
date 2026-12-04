@@ -2,7 +2,7 @@
 // are filed consistently. Order matters: the first matching rule wins. Anything unmatched is
 // kept as the network's own label (cleaned), or "Other" when the network gave none.
 const RULES = [
-  [/saas|software|cloud|hosting|domain|vpn|web ?tools?|technology|apps?\b/i, 'SaaS'],
+  [/saas|software|cloud|hosting|domain|vpn|web ?tools?|technology|apps?\b|platform|automation|analytics|accounting|erp\b|crm\b|artificial intelligence|\bai\b|ai-powered|recruit|hiring|talent|marketing tool|creator marketing|reporting/i, 'SaaS'],
   [/health|wellness|supplement|nutrition|fitness|beauty|personal care|medical/i, 'Health & Wellness'],
   [/broadband|telecom|mobile network|internet service|utilities|energy/i, 'Broadband & Telecom'],
   [/trading|invest|forex|broker|crypto|stock/i, 'Trading & Investment'],
@@ -12,11 +12,17 @@ const RULES = [
   [/retail|shop|fashion|apparel|e-?commerce|electronics|home|garden|gifts?|marketplace|food|grocery/i, 'E-commerce'],
 ];
 
-const mapCategory = (raw) => {
+const firstMatch = (text) => RULES.find(([pattern]) => pattern.test(text));
+
+// `fallbackText` (brand name + description) is only used when the network gave no category, or
+// one that matches no rule, so a network's own label always wins when it is recognisable.
+const mapCategory = (raw, fallbackText = '') => {
   const label = typeof raw === 'string' ? raw.trim() : '';
-  if (!label) return 'Other';
-  const hit = RULES.find(([pattern]) => pattern.test(label));
-  return hit ? hit[1] : label.slice(0, 60);
+  const hit = label && firstMatch(label);
+  if (hit) return hit[1];
+  const inferred = fallbackText && firstMatch(fallbackText);
+  if (inferred) return inferred[1];
+  return label ? label.slice(0, 60) : 'Other';
 };
 
 module.exports = { mapCategory };

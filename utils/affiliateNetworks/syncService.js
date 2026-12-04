@@ -1,5 +1,6 @@
 const { normalizeOffer } = require('./normalizeOffer');
 const { buildUpdate } = require('./mergeOffer');
+const { draftContent: defaultDraftContent } = require('./draftContent');
 
 const PAGE_SIZE = 50;
 const MAX_PAGES = 100;
@@ -14,7 +15,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 //    never make good offers look removed.
 // `deps` are injected for testing: store, ingestLogo, now.
 const syncNetwork = async ({ network, credentials, deps }) => {
-  const { store, ingestLogo, now = () => new Date() } = deps;
+  const { store, ingestLogo, now = () => new Date(), draftContent = defaultDraftContent } = deps;
   const summary = { fetched: 0, created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, missing: 0, imagesImported: 0, complete: false, errors: [] };
   const seen = new Set();
   const addError = (message) => {
@@ -63,8 +64,16 @@ const syncNetwork = async ({ network, credentials, deps }) => {
           if (logo.error) addError(`${normalized.name}: ${logo.error}`);
           if (logo.url) summary.imagesImported += 1;
           const { externalId, logoUrl, trackingMethod, trackingWindow, ...fields } = normalized;
+          // Optional editorial draft (needs ANTHROPIC_API_KEY); a failure never blocks the import.
+          let draft = null;
+          try {
+            draft = await draftContent(normalized);
+          } catch (error) {
+            addError(`${normalized.name}: content draft skipped (${error.message})`);
+          }
           await store.create({
             ...fields,
+            ...(draft || {}),
             image: logo.url,
             status: 'pending',
             trackingFlow: { method: trackingMethod, window: trackingWindow },

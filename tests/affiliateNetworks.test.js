@@ -216,3 +216,45 @@ test('Awin rejected credentials surface as a clear error', async () => {
     await assert.rejects(() => awin.listOffers({ publisherId: '9', apiToken: 'bad' }, { limit: 10 }), /rejected the credentials/);
   });
 });
+
+const { parseDraft, draftContent } = require('../utils/affiliateNetworks/draftContent');
+
+const GOOD_DRAFT = JSON.stringify({
+  whyPromote: 'It pays per qualified demo.',
+  whyPromoteList: ['Recurring payouts', 'Clear audience fit'],
+  idealPublisherProfile: 'Marketing bloggers.',
+  audienceMatch: 'Brand marketers.',
+  promotionalTips: ['Write a review', 'Compare tools', 'Show a demo'],
+  faqs: [1, 2, 3].map((n) => ({ question: `Q${n}?`, answer: `A${n}.` })),
+});
+
+test('mapCategory infers a category from the description only when the network gave none', () => {
+  assert.equal(mapCategory('', 'Acme is an AI-powered reporting platform'), 'SaaS');
+  assert.equal(mapCategory('Travel', 'Acme software'), 'Travel');
+  assert.equal(mapCategory('', 'Nothing recognisable here'), 'Other');
+});
+
+test('parseDraft accepts complete JSON and rejects incomplete drafts', () => {
+  assert.equal(parseDraft(`Here you go: ${GOOD_DRAFT}`).faqs.length, 3);
+  assert.throws(() => parseDraft(JSON.stringify({ whyPromote: 'x' })), /incomplete/);
+});
+
+test('draftContent does nothing without an API key', async () => {
+  assert.equal(await draftContent({ name: 'A' }, { apiKey: '' }), null);
+});
+
+test('syncNetwork stores an editorial draft on the new pending offer', async () => {
+  const store = makeStore();
+  const net = { ...network, listOffers: pages([{ externalId: 'a', name: 'Alpha' }]) };
+  await syncNetwork({ network: net, credentials: {}, deps: { store, ingestLogo: noLogo, draftContent: async () => parseDraft(GOOD_DRAFT) } });
+  assert.equal(store.docs[0].status, 'pending');
+  assert.equal(store.docs[0].faqs.length, 3);
+});
+
+test('syncNetwork still imports the offer when drafting fails', async () => {
+  const store = makeStore();
+  const net = { ...network, listOffers: pages([{ externalId: 'a', name: 'Alpha' }]) };
+  const summary = await syncNetwork({ network: net, credentials: {}, deps: { store, ingestLogo: noLogo, draftContent: async () => { throw new Error('boom'); } } });
+  assert.equal(summary.created, 1);
+  assert.match(summary.errors[0], /content draft skipped/);
+});

@@ -22,7 +22,7 @@ const normalizeOffer = (network, item) => {
     name,
     description: truncate(fullText.replace(/\s+/g, ' '), SHORT_DESCRIPTION_MAX) || `Promote ${name} through ${network.label}.`,
     about: truncate(fullText, ABOUT_MAX),
-    category: mapCategory(item.category),
+    category: mapCategory(item.category, `${name} ${fullText}`),
     country: truncate(stripHtml(item.country), 60) || 'Global',
     platform: PLATFORMS.includes(item.platform) ? item.platform : 'Web',
     model: inferModel(item),
