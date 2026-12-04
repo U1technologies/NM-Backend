@@ -3,6 +3,8 @@ const Offer = require('../models/offerModel');
 const logActivity = require('../utils/activityLogger');
 const { parsePagination, buildPaginationMeta } = require('../utils/paginate');
 const { lockableChanges } = require('../utils/affiliateNetworks/mergeOffer');
+const { importOfferBundle } = require('../utils/affiliateNetworks/importBundle');
+const { NETWORKS } = require('../utils/affiliateNetworks');
 
 const OFFER_FIELDS = [
   'name', 'image', 'bannerImage', 'previewUrl', 'category', 'country', 'platform', 'model', 'payout', 'description', 'ctaLabel',
@@ -212,4 +214,20 @@ const setOfferStatusBulk = async (req, res) => {
   }
 };
 
-module.exports = { createOffer, updateOffer, deleteOffer, getOffers, getOfferById, uploadOfferImage, getOffersForAdmin, getOfferForAdmin, setOfferStatus, setOfferStatusBulk };
+// @desc Import reviewed network offers as pending (admin only). Small batches keep each request under the JSON body limit.
+const MAX_IMPORT_BATCH = 20;
+const importOffers = async (req, res) => {
+  try {
+    const items = req.body?.items;
+    if (!Array.isArray(items) || items.length === 0 || items.length > MAX_IMPORT_BATCH) {
+      return res.status(400).json({ success: false, message: `items must be an array of 1 to ${MAX_IMPORT_BATCH} offers` });
+    }
+    const summary = await importOfferBundle(items, Offer, { knownNetworks: NETWORKS.map((n) => n.id) });
+    logActivity({ req, action: 'offer.imported', targetType: 'Offer', metadata: { created: summary.created, updated: summary.updated, skipped: summary.skipped } });
+    return res.status(200).json({ success: true, message: 'Import finished', data: summary });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+module.exports = { importOffers, createOffer, updateOffer, deleteOffer, getOffers, getOfferById, uploadOfferImage, getOffersForAdmin, getOfferForAdmin, setOfferStatus, setOfferStatusBulk };
