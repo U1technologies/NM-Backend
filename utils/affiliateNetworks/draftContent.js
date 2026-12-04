@@ -8,7 +8,7 @@ const API_URL = 'https://api.anthropic.com/v1/messages';
 const LIST_MAX = 6;
 
 const buildPrompt = (offer) => `You write factual affiliate-program page copy for a publisher audience.
-Use ONLY facts stated in the brand data below. Never invent payouts, cookie windows, approval rules, statistics, awards or customer names. If something is unknown, leave it out. Plain, specific sentences. No hype, no em dashes.
+Use ONLY facts stated in the brand data below. Never invent payouts, cookie windows, approval rules, statistics, awards or customer names. Never make comparative or market claims ("one of the best", "high demand", "popular") and never say what people search for. Do not call a payout flat, per referral or recurring unless the data says so. When quoting a brand's terms, say they are the brand's own stated terms. If something is unknown, leave it out. Plain, specific sentences. No hype, no em dashes.
 
 Brand: ${offer.name}
 Category: ${offer.category}
