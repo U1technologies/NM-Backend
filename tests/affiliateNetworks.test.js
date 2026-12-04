@@ -258,3 +258,35 @@ test('syncNetwork still imports the offer when drafting fails', async () => {
   assert.equal(summary.created, 1);
   assert.match(summary.errors[0], /content draft skipped/);
 });
+
+const { importOfferBundle } = require('../utils/affiliateNetworks/importBundle');
+
+const fakeOfferModel = () => {
+  const docs = [];
+  return {
+    docs,
+    findOne: async (query) => docs.find((d) => d.source.network === query['source.network'] && d.source.externalId === query['source.externalId']) || null,
+    create: async (doc) => { docs.push({ lockedFields: [], ...doc, set(values) { Object.assign(this, values); }, save: async () => {} }); },
+  };
+};
+const importItem = { network: 'partnerstack', externalId: 'p1', name: 'Acme', slug: 'acme-affiliate-program', status: 'published', lockedFields: ['x'], evil: 1 };
+
+test('importOfferBundle files offers as pending and ignores fields outside the whitelist', async () => {
+  const Offer = fakeOfferModel();
+  const summary = await importOfferBundle([importItem], Offer, { knownNetworks: ['partnerstack'] });
+  assert.equal(summary.created, 1);
+  assert.equal(Offer.docs[0].status, 'pending');
+  assert.equal(Offer.docs[0].evil, undefined);
+  assert.deepEqual(Offer.docs[0].lockedFields, []);
+});
+
+test('importOfferBundle skips unknown networks and never overwrites locked fields on re-import', async () => {
+  const Offer = fakeOfferModel();
+  await importOfferBundle([importItem], Offer, { knownNetworks: ['partnerstack'] });
+  Offer.docs[0].lockedFields = ['name'];
+  const again = await importOfferBundle([{ ...importItem, name: 'Changed', category: 'Sales' }, { ...importItem, network: 'nope', externalId: 'z' }], Offer, { knownNetworks: ['partnerstack'] });
+  assert.equal(again.updated, 1);
+  assert.equal(again.skipped, 1);
+  assert.equal(Offer.docs[0].name, 'Acme');
+  assert.equal(Offer.docs[0].category, 'Sales');
+});
