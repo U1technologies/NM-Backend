@@ -109,10 +109,16 @@ const deleteOffer = async (req, res) => {
   }
 };
 
-// @desc Get all offers
+// Fields the listing, related-offer cards and the sitemap need. Full offer content (about, FAQs,
+// tips and so on) is only sent for a single offer, so the list stays small as the catalogue grows.
+const OFFER_CARD_FIELDS = 'name slug image imageAlt description country category platform model payout ctaLabel rating reviewCount createdAt updatedAt';
+
+// @desc Get all public offers as lightweight cards (add ?view=full for complete documents)
 const getOffers = async (req, res) => {
   try {
-    const offers = await Offer.find(PUBLIC_FILTER).sort({ createdAt: -1 });
+    const query = Offer.find(PUBLIC_FILTER).sort({ createdAt: -1 });
+    const offers = req.query.view === 'full' ? await query : await query.select(OFFER_CARD_FIELDS).lean();
+    res.set('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
     return res.status(200).json({ success: true, data: offers });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
