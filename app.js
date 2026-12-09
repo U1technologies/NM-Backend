@@ -23,6 +23,7 @@
 const express = require('express');
 const dotenv = require('dotenv');
 const cors = require('cors');
+const { buildAllowedOrigins } = require('./utils/allowedOrigins');
 const cookieParser = require('cookie-parser');
 const bodyParser = require('body-parser');
 const connectDB = require('./config/db');
@@ -57,7 +58,7 @@ const app = express();
 // Middlewares
 app.use(cookieParser());
 app.use(cors({
-  origin: [process.env.FRONTEND_URL, 'http://localhost:3000'],
+  origin: buildAllowedOrigins(),
   credentials: true
 }));
 app.use(bodyParser.json());
